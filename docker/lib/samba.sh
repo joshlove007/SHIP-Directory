@@ -115,7 +115,7 @@ ensure_structure() {
 # attributes (the profile, lockout and enabled state). It can't touch the Administrator, Domain Admins, groups or anything outside
 # People. (Not Account Operators: Samba has no AdminSDHolder, so that group could reset the Administrator's password too.)
 delegate_to_broker() {
-    local sid user_class=bf967aba-0de6-11d0-a285-00aa006e0529 reset_password=00299570-246d-11d0-a768-00aa006e0529
+    local sid user_class=bf967aba-0de6-11d0-a285-00aa003049e2 reset_password=00299570-246d-11d0-a768-00aa006e0529
     sid="$(samba-tool user show "$BIND_USER" | awk '$1 == "objectSid:" { print $2; exit }')"
     [ -n "$sid" ] || die "Couldn't read the SID of $BIND_USER to delegate rights to it."
     samba-tool dsacl set --objectdn="$PEOPLE_DN" \
