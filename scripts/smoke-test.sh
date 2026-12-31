@@ -87,9 +87,9 @@ pass "a simple bind over plain LDAP is refused"
 # The broker's service account, and what SHIP reads about a person.
 SVC='CN=svc-ship,OU=Service Accounts,'"$BASE"
 dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" -b '$BASE' '(sAMAccountName=alice)' \
-    objectGUID objectSid userAccountControl pwdLastSet accountExpires msDS-User-Account-Control-Computed memberOf tokenGroups lockoutTime" > /tmp/alice.ldif
+    objectGUID objectSid userAccountControl pwdLastSet accountExpires msDS-User-Account-Control-Computed memberOf tokenGroups lockoutTime" > /tmp/alice.ldif 2>/tmp/alice.err     || { cat /tmp/alice.ldif /tmp/alice.err; fail "the service account couldn't search for a person"; }
 for attribute in objectGUID objectSid userAccountControl pwdLastSet accountExpires 'msDS-User-Account-Control-Computed' memberOf; do
-    grep -qi "^$attribute::\? " /tmp/alice.ldif || fail "the service account can't read $attribute of a person (see /tmp/alice.ldif)"
+    grep -qi "^$attribute::\? " /tmp/alice.ldif || { cat /tmp/alice.ldif; fail "the service account can't read $attribute of a person"; }
 done
 pass "the service account reads the attributes SHIP needs (objectGUID, objectSid, userAccountControl, pwdLastSet, accountExpires, computed flags, memberOf)"
 grep -q 'memberOf: CN=SHIP Admins' /tmp/alice.ldif || fail "the first user isn't in SHIP Admins"
