@@ -39,6 +39,8 @@ provision_domain() {
     forwarder="$(detect_forwarder)"
 
     log "First start: making the domain $REALM_UPPER (NetBIOS name $SD_DOMAIN). This takes a minute."
+    # --use-xattrs=no keeps the NT ACLs in a database file (posix:eadb) instead of the security.NTACL extended attribute, which a
+    # container without CAP_SYS_ADMIN may not write. It also works on any volume, whatever its file system supports.
     # An unfinished earlier attempt would make samba-tool refuse: start clean (nothing in a failed first run is worth keeping).
     rm -f /etc/samba/smb.conf
     rm -rf /var/lib/samba/private /var/lib/samba/sysvol
@@ -46,7 +48,7 @@ provision_domain() {
     samba-tool domain provision \
         --realm="$REALM_UPPER" --domain="$SD_DOMAIN" --server-role=dc \
         --dns-backend=SAMBA_INTERNAL --option="dns forwarder = $forwarder" \
-        --use-rfc2307 --host-name="$SD_HOSTNAME" ${host_ip:+--host-ip="$host_ip"} --adminpass="$admin_password" >/dev/null
+        --use-rfc2307 --use-xattrs=no --host-name="$SD_HOSTNAME" ${host_ip:+--host-ip="$host_ip"} --adminpass="$admin_password" >/dev/null
     unset admin_password
 
     # Our own settings (certificate, LDAP binds) are kept in a file we rewrite on every start, included from the generated one.
