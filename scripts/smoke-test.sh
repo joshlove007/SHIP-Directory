@@ -74,6 +74,10 @@ pass "healthy after first start"
 
 # The broker and the tools are the ones in the image.
 expect "ship-broker runs" '.' dx ship-broker version
+# A release build says which SHIP release it is (SHIP_VERSION, for example 1.6.0), followed by the commit.
+if [ -n "${SHIP_VERSION:-}" ]; then
+    expect "ship-broker reports version $SHIP_VERSION" "^${SHIP_VERSION//./\\.}([+]|\$)" dx ship-broker version
+fi
 expect "ship-broker check signs in to the directory over LDAPS" '^OK:' dx ship-broker check
 
 # LDAPS with the CA we made, by the name apps will use.
