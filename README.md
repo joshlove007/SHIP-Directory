@@ -129,12 +129,14 @@ It's built for a home lab, and honest about its limits:
 ## Updating
 
 Pull a newer image and recreate the container: `docker compose pull && docker compose up -d`. The volume keeps everything.
-SHIP and this image should be upgraded together (the broker and the portal must be the same version); each image tag says which SHIP
-it carries.
+SHIP and this image should be upgraded together (the broker and the portal must be the same version). The image's tags don't say
+which SHIP it carries: `docker exec ship-directory cat /usr/share/ship-directory/ship-commit.txt` shows the commit its broker was
+built from.
 
 ## Building it yourself
 
-`docker build -t ship-directory --build-arg SHIP_REF=v1.6.0 .` builds the broker from that tag of the SHIP repository, then adds Samba.
+`docker build -t ship-directory .` builds the broker from SHIP's `main`, then adds Samba. `--build-arg SHIP_REF=<branch, tag or
+commit>` picks another. Until the Linux broker is merged into `main`, use `--build-arg SHIP_REF=feature/linux-broker-ci`.
 [`.github/workflows/image.yml`](.github/workflows/image.yml) builds and tests it, and publishes `joshlove007/ship-directory` to Docker
 Hub for amd64 and arm64.
 

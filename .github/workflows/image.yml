@@ -30,7 +30,9 @@ env:
   # fails while SHIP has no such tag.
   SHIP_RELEASE: refs/tags/v1.6.0
   IMAGE: docker.io/joshlove007/ship-directory
-  # Which SHIP to build the broker from. Pin a release tag here for releases (the Linux broker is in SHIP 1.6.0 and later).
+  # Which SHIP to build the broker from: the manual run's ship_ref, else the repository variable SHIP_REF, else main. Nothing is
+  # pinned. While the Linux broker isn't merged into SHIP's main, the variable names its branch (feature/linux-broker-ci),
+  # for pull request and main builds: delete the variable once it's merged. Published images don't use it (SHIP_RELEASE).
   SHIP_REF: ${{ inputs.ship_ref || vars.SHIP_REF || 'main' }}
 
 jobs:
