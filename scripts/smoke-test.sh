@@ -87,7 +87,7 @@ pass "a simple bind over plain LDAP is refused"
 # The broker's service account, and what SHIP reads about a person.
 SVC='CN=svc-ship,OU=Service Accounts,'"$BASE"
 dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" -b '$BASE' '(sAMAccountName=alice)' \
-    objectGUID objectSid userAccountControl pwdLastSet accountExpires msDS-User-Account-Control-Computed memberOf tokenGroups lockoutTime" > /tmp/alice.ldif 2>/tmp/alice.err     || { cat /tmp/alice.ldif /tmp/alice.err; fail "the service account couldn't search for a person"; }
+    objectGUID objectSid userAccountControl pwdLastSet accountExpires msDS-User-Account-Control-Computed memberOf lockoutTime" > /tmp/alice.ldif 2>/tmp/alice.err     || { cat /tmp/alice.ldif /tmp/alice.err; fail "the service account couldn't search for a person"; }
 for attribute in objectGUID objectSid userAccountControl pwdLastSet accountExpires 'msDS-User-Account-Control-Computed' memberOf; do
     grep -qi "^$attribute::\? " /tmp/alice.ldif || { cat /tmp/alice.ldif; fail "the service account can't read $attribute of a person"; }
 done
@@ -95,6 +95,13 @@ pass "the service account reads the attributes SHIP needs (objectGUID, objectSid
 grep -q 'memberOf: CN=SHIP Admins' /tmp/alice.ldif || fail "the first user isn't in SHIP Admins"
 pass "the first user is in SHIP Admins"
 rm -f /tmp/alice.ldif
+# tokenGroups is only answered for one entry at a time (a base search); without the Windows Authorization Access Group SHIP asks
+# for nested groups with a search instead, so this is informational.
+if dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" -b 'CN=alice,OU=People,$BASE' -s base tokenGroups" 2>&1 | grep -q '^tokenGroups'; then
+    echo "info - the service account can read tokenGroups"
+else
+    echo "info - the service account can't read tokenGroups (SHIP uses a nested-group search instead)"
+fi
 
 # Set a password the way SHIP does, with unicodePwd over LDAPS, as the service account.
 unicodepwd_ldif "CN=alice,OU=People,$BASE" 'Reset-Pass-1234!' | dsh_i "ldapmodify -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" >/dev/null"
