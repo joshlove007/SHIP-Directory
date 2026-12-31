@@ -26,8 +26,8 @@ concurrency:
 env:
   IMAGE: docker.io/joshlove007/ship-directory
   # Which SHIP to build the broker from: the manual run's ship_ref, else the repository variable SHIP_REF, else main. Nothing is
-  # pinned. While the Linux broker isn't merged into SHIP's main, the variable names its branch (feature/linux-broker-ci), so
-  # published images carry that branch: delete the variable once it's merged, and set a release tag once one has the broker.
+  # pinned. While the Linux broker isn't merged into SHIP's main, the variable names its branch (feature/linux-broker-ci),
+  # for pull request and main builds: delete the variable once it's merged. Published images don't use it (SHIP_RELEASE).
   SHIP_REF: ${{ inputs.ship_ref || vars.SHIP_REF || 'main' }}
   PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
 
