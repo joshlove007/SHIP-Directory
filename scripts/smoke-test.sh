@@ -105,7 +105,13 @@ else
 fi
 
 # Set a password the way SHIP does, with unicodePwd over LDAPS, as the service account.
-unicodepwd_ldif "CN=alice,OU=People,$BASE" 'Reset-Pass-1234!' | dsh_i "ldapmodify -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" >/dev/null"
+if ! unicodepwd_ldif "CN=alice,OU=People,$BASE" 'Reset-Pass-1234!' | dsh_i "ldapmodify -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" 2>&1"; then
+    echo "--- the rights on OU=People:"
+    dx samba-tool dsacl get --objectdn="OU=People,$BASE" || true
+    echo "--- the rights on alice:"
+    dx samba-tool dsacl get --objectdn="CN=alice,OU=People,$BASE" || true
+    fail "the service account couldn't set a password"
+fi
 pass "the service account sets a password through unicodePwd over LDAPS"
 dsh "ldapsearch -x -H ldaps://$FQDN:636 -D 'CN=alice,OU=People,$BASE' -w 'Reset-Pass-1234!' -b '$BASE' -s base dn >/dev/null"
 pass "the person can sign in with it"
