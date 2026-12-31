@@ -45,7 +45,7 @@ provision_domain() {
     mkdir -p /var/lib/samba
     samba-tool domain provision \
         --realm="$REALM_UPPER" --domain="$SD_DOMAIN" --server-role=dc \
-        --dns-backend=SAMBA_INTERNAL --dns-forwarder="$forwarder" \
+        --dns-backend=SAMBA_INTERNAL --option="dns forwarder = $forwarder" \
         --use-rfc2307 --host-name="$SD_HOSTNAME" ${host_ip:+--host-ip="$host_ip"} --adminpass="$admin_password" >/dev/null
     unset admin_password
 

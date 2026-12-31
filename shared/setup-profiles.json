@@ -97,7 +97,7 @@
         ],
         "doc": "docs/full-domain-controller.md"
       },
-      "switchLater": "You can go back to the directory for apps at any time: your accounts, groups and passwords stay as they are. Remove the macvlan network, publish ports 389 and 636 instead, and restart.",
+      "switchLater": "You can switch back to the directory for apps at any time: your accounts, groups and passwords stay as they are. Remove the macvlan network, publish ports 389 and 636 instead, and restart.",
       "composeFile": "compose.full-dc.yaml",
       "environment": { "SD_PROFILE": "dc" }
     }
