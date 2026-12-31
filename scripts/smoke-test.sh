@@ -122,12 +122,139 @@ if unicodepwd_ldif "CN=Administrator,CN=Users,$BASE" 'Hijacked-Pass-1!' | dsh_i 
 fi
 pass "the service account can't reset the Administrator's password"
 
+# What SHIP's console, "Connect an app", quick groups and registration do, as the broker's service account.
+as_svc() { dsh_i "ldapmodify -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" 2>&1"; }
+svc_ok() { local what="$1" out; out="$(as_svc)" || fail "$what: $out"; pass "$what"; }
+svc_denied() { local what="$1" out; if out="$(as_svc)"; then fail "$what: the service account was allowed to"; fi; pass "$what"; }
+
+for group in "SHIP Admins" "HomePort Admins" "HomePort Co-Admins" "HomePort Super Users" "HomePort Power Users" "HomePort Users" "HomePort Guests" "SHIP App Readers"; do
+    dx samba-tool group show "$group" >/dev/null 2>&1 || fail "the starting group '$group' doesn't exist"
+done
+pass "the starting groups exist: SHIP Admins and the six HomePort levels"
+expect "SHIP App Readers is in OU=SHIP Apps" "^dn: CN=SHIP App Readers,OU=SHIP Apps,$BASE" dx samba-tool group show "SHIP App Readers"
+expect "the SHIP Apps OU is at the top of the domain" "^OU=SHIP Apps,$BASE\$" dx samba-tool ou list --full-dn
+
+# A quick group, where SHIP's Quick group box makes it (the Users container).
+cat <<LDIF | svc_ok "a quick group can be made in CN=Users"
+dn: CN=Book Club,CN=Users,$BASE
+changetype: add
+objectClass: group
+sAMAccountName: Book Club
+groupType: -2147483646
+LDIF
+# ...and groups in OU=Groups, with members, which can be deleted again.
+cat <<LDIF | svc_ok "a group can be made in OU=Groups"
+dn: CN=Movie Night,OU=Groups,$BASE
+changetype: add
+objectClass: group
+sAMAccountName: Movie Night
+groupType: -2147483646
+LDIF
+cat <<LDIF | svc_ok "members can be added to a group in OU=Groups"
+dn: CN=Movie Night,OU=Groups,$BASE
+changetype: modify
+add: member
+member: CN=alice,OU=People,$BASE
+LDIF
+cat <<LDIF | svc_ok "members can be added to a HomePort group"
+dn: CN=HomePort Guests,OU=Groups,$BASE
+changetype: modify
+add: member
+member: CN=alice,OU=People,$BASE
+LDIF
+cat <<LDIF | svc_ok "a group in OU=Groups can be deleted"
+dn: CN=Movie Night,OU=Groups,$BASE
+changetype: delete
+LDIF
+
+# "Connect an app": a read-only account in SHIP Apps, with a password, enabled, in the readers group.
+cat <<LDIF | svc_ok "an app account can be made in OU=SHIP Apps"
+dn: CN=App: Test,OU=SHIP Apps,$BASE
+changetype: add
+objectClass: user
+sAMAccountName: app-test
+userPrincipalName: app-test@$REALM
+displayName: App: Test
+userAccountControl: 514
+LDIF
+unicodepwd_ldif "CN=App: Test,OU=SHIP Apps,$BASE" 'App-Test-Pass-1234!' | svc_ok "the app account gets a password"
+cat <<LDIF | svc_ok "the app account is enabled and never expires"
+dn: CN=App: Test,OU=SHIP Apps,$BASE
+changetype: modify
+replace: userAccountControl
+userAccountControl: 66048
+LDIF
+cat <<LDIF | svc_ok "the app account is put in SHIP App Readers"
+dn: CN=SHIP App Readers,OU=SHIP Apps,$BASE
+changetype: modify
+add: member
+member: CN=App: Test,OU=SHIP Apps,$BASE
+LDIF
+dsh "ldapsearch -x -H ldaps://$FQDN:636 -D 'CN=App: Test,OU=SHIP Apps,$BASE' -w 'App-Test-Pass-1234!' -b '$BASE' -s base dn >/dev/null"
+pass "the app account can bind"
+
+# Registration: a person made in OU=People, disabled, given a password and then enabled.
+cat <<LDIF | svc_ok "a registered person can be made in OU=People"
+dn: CN=Reggie Test,OU=People,$BASE
+changetype: add
+objectClass: user
+sAMAccountName: reggie
+userPrincipalName: reggie@$REALM
+userAccountControl: 514
+LDIF
+unicodepwd_ldif "CN=Reggie Test,OU=People,$BASE" 'Reggie-Pass-1234!' | svc_ok "the registered person gets a password"
+cat <<LDIF | svc_ok "the registered person is enabled"
+dn: CN=Reggie Test,OU=People,$BASE
+changetype: modify
+replace: userAccountControl
+userAccountControl: 512
+LDIF
+dsh "ldapsearch -x -H ldaps://$FQDN:636 -D 'CN=Reggie Test,OU=People,$BASE' -w 'Reggie-Pass-1234!' -b '$BASE' -s base dn >/dev/null"
+pass "the registered person can sign in"
+cat <<LDIF | svc_ok "a person in OU=People can be deleted"
+dn: CN=Reggie Test,OU=People,$BASE
+changetype: delete
+LDIF
+
+# ...and still nothing beyond those OUs.
+cat <<LDIF | svc_denied "the service account can't add anyone to Domain Admins"
+dn: CN=Domain Admins,CN=Users,$BASE
+changetype: modify
+add: member
+member: CN=alice,OU=People,$BASE
+LDIF
+cat <<LDIF | svc_denied "the service account can't delete Domain Admins"
+dn: CN=Domain Admins,CN=Users,$BASE
+changetype: delete
+LDIF
+cat <<LDIF | svc_denied "the service account can't make a user in CN=Users"
+dn: CN=Sneaky,CN=Users,$BASE
+changetype: add
+objectClass: user
+sAMAccountName: sneaky
+LDIF
+cat <<LDIF | svc_denied "the service account can't make an OU at the top of the domain"
+dn: OU=Elsewhere,$BASE
+changetype: add
+objectClass: organizationalUnit
+LDIF
+cat <<LDIF | svc_denied "the service account can't change its own account"
+dn: $SVC
+changetype: modify
+replace: description
+description: changed by itself
+LDIF
+cat <<LDIF | svc_ok "an app account can be deleted"
+dn: CN=App: Test,OU=SHIP Apps,$BASE
+changetype: delete
+LDIF
+
 # People, admins and app accounts.
 dx ship-directory add-user bob --admin >/dev/null
 expect "add-user --admin puts someone in SHIP Admins" '^bob$' dx samba-tool group listmembers "SHIP Admins"
 expect "add-user puts someone in HomePort Users" '^bob$' dx samba-tool group listmembers "HomePort Users"
 dx ship-directory add-app-account jellyfin >/dev/null
-APP='CN=app-jellyfin,OU=Service Accounts,'"$BASE"
+APP='CN=app-jellyfin,OU=SHIP Apps,'"$BASE"
 dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$APP' -w \"\$(cat /data/secrets/apps/jellyfin.password)\" -b '$BASE' '(sAMAccountName=bob)' mail sAMAccountName | grep -q 'sAMAccountName: bob'"
 pass "an app account can read people"
 if printf 'dn: CN=bob,OU=People,%s

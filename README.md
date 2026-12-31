@@ -40,7 +40,7 @@ can't join it. If you want Windows PCs to join, and Group Policy, see [the full 
 | **Samba AD** | A real Active Directory domain: accounts, groups, passwords and Kerberos, run by Samba 4 |
 | **LDAPS on 636** (and StartTLS on 389) | With a certificate made on first start (a private CA you copy out and trust), or your own. Plain LDAP passwords are refused unless you turn that on |
 | **The SHIP broker** | Pairs with SHIP like the Windows broker does, so SHIP's portal holds no directory password. It also holds the signing key for "Sign in with SHIP", so apps like HomePort can sign in through SHIP |
-| **A starting structure** | OUs `People`, `Groups` and `Service Accounts`; groups `SHIP Admins`, `HomePort Admins`, `HomePort Users` and `App Readers`; a service account, `svc-ship`, for the broker |
+| **A starting structure** | OUs `People`, `Groups`, `SHIP Apps` and `Service Accounts`; the groups `SHIP Admins` and HomePort's six levels (`HomePort Admins`, `Co-Admins`, `Super Users`, `Power Users`, `Users`, `Guests`); a group `SHIP App Readers` for app accounts; a service account, `svc-ship`, for the broker |
 | **One volume** | `/data` holds the domain, certificates, the broker's state and every secret. Back it up like you would a password manager |
 | **A health check** | Samba answers LDAP, LDAPS has a certificate its CA vouches for, and the broker is running |
 
@@ -58,7 +58,7 @@ Most of the time you'll use SHIP's admin console instead of these.
 
 ### Connecting an app
 
-`ship-directory add-app-account <app>` makes `CN=app-<app>,OU=Service Accounts,DC=home,DC=lan` with a random password in
+`ship-directory add-app-account <app>` (or SHIP's own *Connect an app* page) makes `CN=app-<app>,OU=SHIP Apps,DC=home,DC=lan` with a random password in
 `/data/secrets/apps/<app>.password`. Give the app:
 
 - **LDAP URL:** `ldaps://<your server's address>:636`. The address must be one of the certificate's names: add it with
@@ -118,10 +118,11 @@ It's built for a home lab, and honest about its limits:
   On one host it still keeps the portal credential-free; it just doesn't protect against the host being taken over.
 - **The data volume is the secret.** It holds the domain database (password hashes), the CA key and the broker's keys, all with
   restrictive permissions, but anyone who can read the volume can read everything. Don't put it on a share others can read.
-- The broker's service account `svc-ship` is delegated exactly this: on the accounts in `OU=People`, reset passwords and
-  change their attributes. It can't touch the Administrator, Domain Admins, groups or anything outside `People` (the smoke test
-  checks that). So **don't move administrators into `People`**. SHIP also limits where its console may act (`DirectLdap:AdminOus`,
-  set to `People`).
+- The broker's service account `svc-ship` (in `Service Accounts`, which SHIP never signs anyone in from) is delegated exactly what
+  SHIP does through it: in `People`, `Groups` and `SHIP Apps`, create and delete users and groups, reset passwords, change
+  account attributes and group members; and in `CN=Users`, create groups (SHIP's Quick group box makes them there). It can't
+  touch the Administrator, Domain Admins, other groups there, or anything else (the smoke test checks that). So **don't move
+  administrators into `People`**. SHIP also limits where its console may act (`DirectLdap:AdminOus`, set to those three OUs).
 - LDAP passwords are only accepted over TLS unless you turn that off.
 
 ## Updating

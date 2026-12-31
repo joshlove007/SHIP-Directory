@@ -131,7 +131,8 @@ Directory:   $REALM_UPPER ($SD_DOMAIN), profile: $SD_PROFILE
 Server:      $FQDN  (LDAPS port 636; LDAP with StartTLS on port 389)
 Base DN:     $BASE_DN
 People:      $PEOPLE_DN
-Groups:      HomePort Admins, HomePort Users, $ADMIN_GROUP
+Groups:      $ADMIN_GROUP and the six HomePort groups (Admins, Co-Admins, Super Users, Power Users, Users, Guests)
+App accounts: $APPS_DN
 CA to trust: $TLS_DIR/ca.pem   (copy it out with: docker cp ship-directory:$TLS_DIR/ca.pem .)
 
 An app's settings:
@@ -170,16 +171,16 @@ add_app_account_command() {
     account="app-$app"
     user_exists "$account" && die "There's already an account called $account."
     password="$(gen_password)"
-    samba-tool user create "$account" "$password" --userou="OU=Service Accounts" \
+    samba-tool user create "$account" "$password" --userou="OU=SHIP Apps" \
         --description="Read-only account for $app (managed by ship-directory)" >/dev/null
     samba-tool user setexpiry "$account" --noexpiry >/dev/null
-    samba-tool group addmembers "App Readers" "$account" >/dev/null
+    samba-tool group addmembers "$APPS_GROUP" "$account" >/dev/null
     write_secret "$SECRETS_DIR/apps/$app.password" "$password"
     unset password
     cat <<TEXT
 Created the read-only account for $app.
 
-  Bind DN:   CN=$account,$SERVICES_DN
+  Bind DN:   CN=$account,$APPS_DN
   Password:  in $SECRETS_DIR/apps/$app.password   (docker exec ship-directory cat $SECRETS_DIR/apps/$app.password)
   Base DN:   $BASE_DN
   URL:       ldaps://<this server's address>:636

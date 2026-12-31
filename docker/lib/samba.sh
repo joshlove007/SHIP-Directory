@@ -88,14 +88,21 @@ ensure_structure() {
         return
     fi
 
-    log "Setting up the home lab structure: People, Groups and Service Accounts, with the groups apps use."
+    log "Setting up the home lab structure: People, Groups, SHIP Apps and Service Accounts, with the groups HomePort uses."
     ensure_ou "OU=People"
     ensure_ou "OU=Groups"
+    ensure_ou "OU=SHIP Apps"
     ensure_ou "OU=Service Accounts"
     ensure_group "$ADMIN_GROUP" "People who can use SHIP's admin console"
-    ensure_group "HomePort Admins" "Administrators in HomePort"
-    ensure_group "HomePort Users" "People who can use HomePort"
-    ensure_group "App Readers" "Read-only accounts apps use to look people up"
+    # The six levels HomePort can link to a group, as SHIP's Home mode suggests them.
+    ensure_group "HomePort Admins" "Run HomePort: everything, including its settings and users."
+    ensure_group "HomePort Co-Admins" "Help run HomePort, with less than an Admin."
+    ensure_group "HomePort Super Users" "Trusted members of the household, with more than a Power User."
+    ensure_group "HomePort Power Users" "Members who get more than everyday access."
+    ensure_group "HomePort Users" "Everyday members of the household."
+    ensure_group "HomePort Guests" "Visitors, with the least access."
+    # The group SHIP's "Connect an app" page puts every read-only app account in. SHIP refuses to sign in anyone in it.
+    ensure_group "$APPS_GROUP" "Every read-only app account SHIP made. Use it in an app's LDAP filter to limit who can bind." "OU=SHIP Apps"
 
     if ! user_exists "$BIND_USER"; then
         local password
@@ -111,16 +118,26 @@ ensure_structure() {
     printf '%s' "$STRUCTURE_VERSION" > "$marker"
 }
 
-# What the broker's service account may do, and only that: on the user accounts in OU=People, reset passwords and change their
-# attributes (the profile, lockout and enabled state). It can't touch the Administrator, Domain Admins, groups or anything outside
-# People. (Not Account Operators: Samba has no AdminSDHolder, so that group could reset the Administrator's password too.)
+# What the broker's service account may do, and only that. Everything SHIP's console, "Connect an app", quick groups and
+# self-registration do goes through this one account, so it needs exactly:
+#   in OU=People, OU=Groups and OU=SHIP Apps: create and delete users and groups, reset passwords, change their attributes
+#   (the profile, lockout and enabled state) and, on groups, their members;
+#   in CN=Users: create groups (SHIP's "Quick group" makes them there), and nothing else.
+# It can't touch the Administrator, Domain Admins, other groups there, or anything else. (Not Account Operators: Samba has no
+# AdminSDHolder, so that group could reset the Administrator's password too.)
 delegate_to_broker() {
-    local sid user_class=bf967aba-0de6-11d0-a285-00aa003049e2 reset_password=00299570-246d-11d0-a768-00aa006e0529
+    local sid ou rights
+    local user_class=bf967aba-0de6-11d0-a285-00aa003049e2 group_class=bf967a9c-0de6-11d0-a285-00aa003049e2
+    local reset_password=00299570-246d-11d0-a768-00aa006e0529
     sid="$(samba-tool user show "$BIND_USER" | awk '$1 == "objectSid:" { print $2; exit }')"
     [ -n "$sid" ] || die "Couldn't read the SID of $BIND_USER to delegate rights to it."
-    samba-tool dsacl set --objectdn="$PEOPLE_DN" \
-        --sddl="(OA;CIIO;CR;$reset_password;$user_class;$sid)(OA;CIIO;WP;;$user_class;$sid)" >/dev/null
-    log "Delegated to $BIND_USER: reset passwords and change accounts in $PEOPLE_DN, nothing else."
+    rights="(OA;CI;CCDC;$user_class;;$sid)(OA;CI;CCDC;$group_class;;$sid)"
+    rights="$rights(OA;CIIO;CR;$reset_password;$user_class;$sid)(OA;CIIO;WP;;$user_class;$sid)(OA;CIIO;WP;;$group_class;$sid)"
+    for ou in "$PEOPLE_DN" "$GROUPS_DN" "$APPS_DN"; do
+        samba-tool dsacl set --objectdn="$ou" --sddl="$rights" >/dev/null
+    done
+    samba-tool dsacl set --objectdn="CN=Users,$BASE_DN" --sddl="(OA;;CC;$group_class;;$sid)" >/dev/null
+    log "Delegated to $BIND_USER: users and groups in People, Groups and SHIP Apps, and new groups in CN=Users. Nothing else."
 }
 
 # A person with the home lab's groups. Used for the first user and by `ship-directory add-user`.
@@ -176,12 +193,12 @@ JSON
 {
   "Admin": { "Group": "$ADMIN_GROUP" },
   "DirectLdap": {
-    "AdminOus": [ "$PEOPLE_DN" ],
+    "AdminOus": [ "$PEOPLE_DN", "$GROUPS_DN", "$APPS_DN" ],
     "ProtectedGroups": [ "Domain Admins" ]
   }$issuer
 }
 JSON
-        log "Wrote a first policy.json: members of '$ADMIN_GROUP' are SHIP admins, and the console can change accounts in $PEOPLE_DN."
+        log "Wrote a first policy.json: members of '$ADMIN_GROUP' are SHIP admins, and the console can change accounts and groups in People, Groups and SHIP Apps."
     fi
     # The broker runs as its own user; the folder and everything in it are only its own.
     chown -R ship-broker:ship-broker "$BROKER_DIR"

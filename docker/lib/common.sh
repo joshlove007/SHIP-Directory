@@ -7,7 +7,7 @@ TLS_DIR="$DATA/tls"
 SECRETS_DIR="$DATA/secrets"
 BROKER_DIR="$DATA/broker"
 SHARE_DIR=/usr/share/ship-directory
-STRUCTURE_VERSION=1
+STRUCTURE_VERSION=2
 
 log() { printf '%s [ship-directory] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 warn() { log "WARNING: $*" >&2; }
@@ -54,6 +54,9 @@ load_settings() {
     PEOPLE_DN="OU=People,$BASE_DN"
     GROUPS_DN="OU=Groups,$BASE_DN"
     SERVICES_DN="OU=Service Accounts,$BASE_DN"
+    # Where SHIP's "Connect an app" page puts read-only app accounts, and their group. SHIP refuses to sign anyone in from here.
+    APPS_DN="OU=SHIP Apps,$BASE_DN"
+    APPS_GROUP="SHIP App Readers"
     BIND_USER="svc-ship"
     BIND_DN="CN=$BIND_USER,$SERVICES_DN"
     ADMIN_GROUP="${SD_SHIP_ADMIN_GROUP:-SHIP Admins}"
@@ -101,9 +104,9 @@ ensure_ou() {
 }
 
 ensure_group() {
-    local name="$1" description="$2"
+    local name="$1" description="$2" ou="${3:-OU=Groups}"
     if ! group_exists "$name"; then
-        samba-tool group add "$name" --groupou="OU=Groups" --description="$description" >/dev/null
+        samba-tool group add "$name" --groupou="$ou" --description="$description" >/dev/null
         log "Created the group $name"
     fi
 }
