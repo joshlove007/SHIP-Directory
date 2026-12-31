@@ -1,0 +1,32 @@
+# SHIP Directory as a full domain controller: Windows PCs can join and Group Policy works.
+# It needs its own address on your network (a "macvlan" network), because it serves DNS, Kerberos and SMB on the ports
+# your server already uses. Put your answers in a file called .env next to this one (see .env.example), then:
+#   docker compose -f compose.full-dc.yaml up -d
+# Your server itself can't reach a macvlan container until you add the shim from docs/full-domain-controller.md.
+services:
+  ship-directory:
+    image: joshlove007/ship-directory:latest
+    container_name: ship-directory
+    hostname: dc1
+    restart: unless-stopped
+    environment:
+      SD_REALM: ${SD_REALM:-home.lan}
+      SD_PROFILE: dc
+      SD_FIRST_USER: ${SD_FIRST_USER:-}
+      SD_DNS_FORWARDER: ${SD_GATEWAY:?Set SD_GATEWAY in .env (your router's address)}   # where names it doesn't own are looked up
+      SD_LDAPS_NAMES: ${SD_IP:?Set SD_IP in .env}                                     # apps may connect by this address
+    volumes: ["ship-directory:/data"]
+    networks:
+      lan:
+        ipv4_address: ${SD_IP}
+networks:
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${SD_PARENT:?Set SD_PARENT in .env (the server's network interface, such as eth0)}
+    ipam:
+      config:
+        - subnet: ${SD_SUBNET:?Set SD_SUBNET in .env, such as 192.168.1.0/24}
+          gateway: ${SD_GATEWAY}
+volumes:
+  ship-directory:

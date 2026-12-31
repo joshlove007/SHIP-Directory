@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SHIP Directory: the container's main program (run) and the commands you use with `docker exec ship-directory ship-directory ...`.
+set -Eeuo pipefail
+
+LIB=/usr/local/lib/ship-directory
+# shellcheck source=/dev/null
+for part in common tls samba commands; do source "$LIB/$part.sh"; done
+
+command="${1:-run}"
+[ "$#" -gt 0 ] && shift
+
+case "$command" in
+    run) run_main ;;
+    health) health_check ;;
+    info) show_info ;;
+    add-user) add_user_command "$@" ;;
+    add-app-account) add_app_account_command "$@" ;;
+    set-password) set_password_command "$@" ;;
+    help | -h | --help) usage ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+esac

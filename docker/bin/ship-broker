@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the SHIP broker the way the container does: as its own user, with its own data folder. So
+#   docker exec ship-directory ship-broker enroll <token>
+# makes files the running broker can read (as root they'd be unreadable to it).
+set -eu
+export SHIP_BROKER_DATA=/data/broker
+export SHIP_LDAP_BIND_PASSWORD_FILE=/data/broker/bind-password
+export HOME=/data/broker
+export DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/.net
+if [ "$(id -u)" = "0" ]; then
+    exec setpriv --reuid=ship-broker --regid=ship-broker --init-groups --inh-caps=-all --bounding-set=-all \
+        /opt/ship-broker/ship-broker "$@"
+fi
+exec /opt/ship-broker/ship-broker "$@"

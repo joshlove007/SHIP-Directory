@@ -1,0 +1,191 @@
+# Provisioning and configuring Samba AD: the first start makes the domain, every start brings its settings up to date.
+# shellcheck shell=bash
+
+SAMBA_INCLUDE=/etc/samba/ship-directory.conf
+
+# /etc/samba and /var/lib/samba live on the volume, so the domain survives the container being replaced.
+link_samba_dirs() {
+    mkdir -p "$SAMBA_DATA/etc" "$SAMBA_DATA/lib"
+    chmod 755 "$SAMBA_DATA" "$SAMBA_DATA/etc"
+    local pair target source
+    for pair in "/etc/samba:$SAMBA_DATA/etc" "/var/lib/samba:$SAMBA_DATA/lib"; do
+        source="${pair%%:*}"
+        target="${pair#*:}"
+        if [ ! -L "$source" ]; then
+            # The package's own files are only defaults; on a fresh volume keep the useful ones, never over what's there.
+            if [ -z "$(ls -A "$target" 2>/dev/null)" ] && [ -d "$source" ]; then
+                cp -a "$source/." "$target/" 2>/dev/null || true
+            fi
+            rm -rf "$source"
+            ln -s "$target" "$source"
+        fi
+    done
+    mkdir -p /run/samba /var/cache/samba
+}
+
+is_provisioned() { [ -s /var/lib/samba/private/sam.ldb ] && grep -q '^\[sysvol\]' /etc/samba/smb.conf 2>/dev/null; }
+
+provision_domain() {
+    local admin_password forwarder host_ip
+    host_ip="$(detect_ip)"
+    if [ -n "${SD_ADMIN_PASSWORD_FILE:-}" ]; then
+        [ -r "$SD_ADMIN_PASSWORD_FILE" ] || die "SD_ADMIN_PASSWORD_FILE ($SD_ADMIN_PASSWORD_FILE) can't be read."
+        admin_password="$(read_secret "$SD_ADMIN_PASSWORD_FILE")"
+        [ -n "$admin_password" ] || die "SD_ADMIN_PASSWORD_FILE is empty."
+    else
+        admin_password="$(gen_password)"
+    fi
+    write_secret "$SECRETS_DIR/administrator.password" "$admin_password"
+    forwarder="$(detect_forwarder)"
+
+    log "First start: making the domain $REALM_UPPER (NetBIOS name $SD_DOMAIN). This takes a minute."
+    # An unfinished earlier attempt would make samba-tool refuse: start clean (nothing in a failed first run is worth keeping).
+    rm -f /etc/samba/smb.conf
+    rm -rf /var/lib/samba/private /var/lib/samba/sysvol
+    mkdir -p /var/lib/samba
+    samba-tool domain provision \
+        --realm="$REALM_UPPER" --domain="$SD_DOMAIN" --server-role=dc \
+        --dns-backend=SAMBA_INTERNAL --dns-forwarder="$forwarder" \
+        --use-rfc2307 --host-name="$SD_HOSTNAME" ${host_ip:+--host-ip="$host_ip"} --adminpass="$admin_password" >/dev/null
+    unset admin_password
+
+    # Our own settings (certificate, LDAP binds) are kept in a file we rewrite on every start, included from the generated one.
+    sed -i "0,/^\[sysvol\]/s||\tinclude = $SAMBA_INCLUDE\n\n[sysvol]|" /etc/samba/smb.conf
+    grep -q "include = $SAMBA_INCLUDE" /etc/samba/smb.conf || die "Couldn't add the include line to smb.conf."
+    log "The domain is made. The Administrator's password is in $SECRETS_DIR/administrator.password."
+}
+
+# Settings that follow the container's environment, rewritten on every start.
+write_samba_settings() {
+    local strong=yes
+    if [ "$SD_ALLOW_PLAIN_LDAP_BIND" = "true" ]; then
+        strong=no
+        warn "SD_ALLOW_PLAIN_LDAP_BIND is on: apps may sign in over plain LDAP on port 389, sending passwords unencrypted. Use it only on a network you trust."
+    fi
+    {
+        printf '# Written by ship-directory on every start. Change the environment, not this file.\n'
+        printf '\ttls enabled = yes\n'
+        printf '\ttls keyfile = %s/key.pem\n' "$TLS_DIR"
+        printf '\ttls certfile = %s/cert.pem\n' "$TLS_DIR"
+        printf '\ttls cafile = %s/ca.pem\n' "$TLS_DIR"
+        printf '\tldap server require strong auth = %s\n' "$strong"
+        # The full domain controller profile needs an IP the clients can reach; samba picks the container's own.
+        printf '\tdns forwarder = %s\n' "$(detect_forwarder)"
+        printf '\tlog level = 1\n'
+    } > "$SAMBA_INCLUDE"
+
+    # Kerberos for the tools in this container.
+    if [ -r /var/lib/samba/private/krb5.conf ]; then
+        install -m 0644 /var/lib/samba/private/krb5.conf /etc/krb5.conf
+    fi
+}
+
+# The OUs, groups and service account a home lab starts with. Safe to run again.
+ensure_structure() {
+    local marker="$SAMBA_DATA/structure-version"
+    if [ "$(cat "$marker" 2>/dev/null || true)" = "$STRUCTURE_VERSION" ]; then
+        return
+    fi
+
+    log "Setting up the home lab structure: People, Groups and Service Accounts, with the groups apps use."
+    ensure_ou "OU=People"
+    ensure_ou "OU=Groups"
+    ensure_ou "OU=Service Accounts"
+    ensure_group "$ADMIN_GROUP" "People who can use SHIP's admin console"
+    ensure_group "HomePort Admins" "Administrators in HomePort"
+    ensure_group "HomePort Users" "People who can use HomePort"
+    ensure_group "App Readers" "Read-only accounts apps use to look people up"
+
+    if ! user_exists "$BIND_USER"; then
+        local password
+        password="$(gen_password)"
+        samba-tool user create "$BIND_USER" "$password" --userou="OU=Service Accounts" \
+            --description="The SHIP broker's service account (managed by ship-directory)" >/dev/null
+        samba-tool user setexpiry "$BIND_USER" --noexpiry >/dev/null
+        write_secret "$BROKER_DIR/bind-password" "$password"
+        unset password
+        log "Created the service account $BIND_USER for the broker."
+    fi
+    # Account Operators may create and change ordinary users and groups, and reset their passwords, and nothing else: it can't
+    # touch Domain Admins, the Administrator or the domain's own settings. SHIP also limits where the console may act (see DirectLdap:AdminOus).
+    samba-tool group addmembers "Account Operators" "$BIND_USER" >/dev/null 2>&1 || true
+    printf '%s' "$STRUCTURE_VERSION" > "$marker"
+}
+
+# A person with the home lab's groups. Used for the first user and by `ship-directory add-user`.
+create_person() {
+    local name="$1" admin="$2" password
+    user_exists "$name" && die "There's already an account called $name."
+    password="$(gen_password)"
+    samba-tool user create "$name" "$password" --userou="OU=People" --must-change-at-next-login >/dev/null
+    samba-tool group addmembers "HomePort Users" "$name" >/dev/null
+    if [ "$admin" = "yes" ]; then
+        samba-tool group addmembers "$ADMIN_GROUP" "$name" >/dev/null
+        samba-tool group addmembers "HomePort Admins" "$name" >/dev/null
+    fi
+    write_secret "$SECRETS_DIR/users/$name.password" "$password"
+    unset password
+}
+
+first_user() {
+    [ -n "${SD_FIRST_USER:-}" ] || return 0
+    local marker="$SAMBA_DATA/first-user-done"
+    [ -e "$marker" ] && return 0
+    if ! printf '%s' "$SD_FIRST_USER" | grep -Eq '^[a-z][a-z0-9._-]{0,19}$'; then
+        die "SD_FIRST_USER must be a lower case name of up to 20 letters, digits, dots and dashes, like alice (got '$SD_FIRST_USER')."
+    fi
+    if user_exists "$SD_FIRST_USER"; then
+        log "The account $SD_FIRST_USER already exists, so it's left as it is."
+    else
+        create_person "$SD_FIRST_USER" yes
+        log "Created $SD_FIRST_USER (SHIP admin). Their first password is in $SECRETS_DIR/users/$SD_FIRST_USER.password and must be changed at first sign-in."
+    fi
+    touch "$marker"
+}
+
+# The broker's connection settings, rewritten on every start (they follow the names above); its policy is only seeded once.
+write_broker_settings() {
+    mkdir -p "$BROKER_DIR"
+    cat > "$BROKER_DIR/ldap.json" <<JSON
+{
+  "flavor": "Samba",
+  "server": "$FQDN",
+  "security": "Ldaps",
+  "baseDn": "$BASE_DN",
+  "bindDn": "$BIND_DN",
+  "caCertificateFile": "$TLS_DIR/ca.pem"
+}
+JSON
+    if [ ! -e "$BROKER_DIR/policy.json" ]; then
+        local issuer=""
+        if [ -n "${SD_SHIP_PUBLIC_URL:-}" ]; then
+            issuer=$(printf ',\n  "OidcClients": { "Issuer": "%s" }' "${SD_SHIP_PUBLIC_URL%/}")
+        fi
+        cat > "$BROKER_DIR/policy.json" <<JSON
+{
+  "Admin": { "Group": "$ADMIN_GROUP" },
+  "DirectLdap": {
+    "AdminOus": [ "$PEOPLE_DN" ],
+    "ProtectedGroups": [ "Domain Admins" ]
+  }$issuer
+}
+JSON
+        log "Wrote a first policy.json: members of '$ADMIN_GROUP' are SHIP admins, and the console can change accounts in $PEOPLE_DN."
+    fi
+    # The broker runs as its own user; the folder and everything in it are only its own.
+    chown -R ship-broker:ship-broker "$BROKER_DIR"
+    chmod 700 "$BROKER_DIR"
+    find "$BROKER_DIR" -type f -exec chmod 600 {} +
+}
+
+wait_for_ldap() {
+    local out
+    for _ in $(seq 1 90); do
+        out="$(ldapsearch -x -H ldap://127.0.0.1:389 -s base -b "" namingContexts 2>/dev/null || true)"
+        if [[ "$out" == *"namingContexts:"* ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}

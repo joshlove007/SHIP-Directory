@@ -1,0 +1,14 @@
+# SHIP Directory, the default: a directory for your apps (LDAP and LDAPS only). Start it with:  docker compose up -d
+services:
+  ship-directory:
+    image: joshlove007/ship-directory:latest
+    container_name: ship-directory
+    hostname: dc1
+    restart: unless-stopped
+    environment:
+      SD_REALM: home.lan          # your directory's name; it can't be changed later
+      SD_FIRST_USER: alice        # optional: makes this person, a SHIP admin, with a password in /data/secrets/users
+    ports: ["389:389", "636:636"]  # if your NAS uses these, publish others, like "3890:389" and "6360:636"
+    volumes: ["ship-directory:/data"]
+volumes:
+  ship-directory:
