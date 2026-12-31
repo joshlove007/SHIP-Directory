@@ -1,13 +1,15 @@
 name: Image
 
-# Builds the image, runs it for real (scripts/smoke-test.sh) and, from main and release tags, publishes
-# joshlove007/ship-directory to Docker Hub for amd64 and arm64.
+# Builds the image and runs it for real (scripts/smoke-test.sh). Only a v* tag (which only admins can create) publishes
+# joshlove007/ship-directory to Docker Hub for amd64 and arm64, with the broker built from SHIP_RELEASE below. Pull requests and
+# main are built and tested, never published.
 on:
   pull_request:
   push:
     branches: [main]
     tags: ['v*']
-  # Weekly, so the image picks up Samba and base image security updates.
+  # Weekly, to find out early if a Samba or base image update breaks the image. It publishes nothing: to release those updates,
+  # run this workflow by hand on the latest v* tag.
   schedule:
     - cron: '23 5 * * 1'
   workflow_dispatch:
@@ -24,10 +26,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # The SHIP release a published image carries. Change it here, in a pull request, before tagging the next release. Publishing
+  # fails while SHIP has no such tag.
+  SHIP_RELEASE: refs/tags/v1.6.0
   IMAGE: docker.io/joshlove007/ship-directory
   # Which SHIP to build the broker from. Pin a release tag here for releases (the Linux broker is in SHIP 1.6.0 and later).
   SHIP_REF: ${{ inputs.ship_ref || vars.SHIP_REF || 'main' }}
-  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
 
 jobs:
   test:
@@ -42,6 +46,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           shellcheck --severity=warning docker/bin/* docker/lib/*.sh scripts/*.sh
           jq -e '.profiles | length == 2' shared/setup-profiles.json
+      # The broker must report the SHIP release it was built from, or a portal of that release keeps offering it an update.
+      - name: Take the broker's version from SHIP_RELEASE
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "SHIP_VERSION=${SHIP_RELEASE#refs/tags/v}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
       - name: Build the image
         uses: docker/build-push-action@v6
@@ -49,9 +57,14 @@ jobs:
           context: .
           load: true
           tags: ship-directory:test
+          # On a release tag, test exactly what is about to be published.
           build-args: |
-            SHIP_REF=${{ env.SHIP_REF }}
+            SHIP_REF=${{ startsWith(github.ref, 'refs/tags/v') && env.SHIP_RELEASE || env.SHIP_REF }}
+            SHIP_VERSION=${{ env.SHIP_VERSION }}
             VCS_REF=${{ github.sha }}
+          # A release tag and the weekly run build from scratch, or cached layers would hide Samba and base image updates.
+          no-cache: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' }}
+          pull: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Run it and check what the README promises
@@ -60,19 +73,25 @@ jobs:
   publish:
     name: Publish image
     needs: test
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # A v* tag in this repository only: never a pull request (a fork's included), never a branch.
+    if: github.repository == 'joshlove007/SHIP-Directory' && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # The Docker Hub secrets live only in this environment, which accepts v* tags only. No other job can read them.
+    environment: dockerhub
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The broker must report the SHIP release it was built from, or a portal of that release keeps offering it an update.
+      - name: Take the broker's version from SHIP_RELEASE
+        run: echo "SHIP_VERSION=${SHIP_RELEASE#refs/tags/v}" >> "$GITHUB_ENV"
       - name: Check for Docker Hub credentials
         id: creds
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo "::warning::DOCKERHUB_TOKEN isn't set, so nothing is published. Add DOCKERHUB_USERNAME and DOCKERHUB_TOKEN as repository secrets."
+            echo "::warning::DOCKERHUB_TOKEN isn't set, so nothing is published. Add DOCKERHUB_USERNAME and DOCKERHUB_TOKEN as secrets of the dockerhub environment."
             echo "push=false" >> "$GITHUB_OUTPUT"
           else
             echo "push=true" >> "$GITHUB_OUTPUT"
@@ -93,7 +112,6 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
@@ -106,8 +124,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            SHIP_REF=${{ env.SHIP_REF }}
+            SHIP_REF=${{ env.SHIP_RELEASE }}
+            SHIP_VERSION=${{ env.SHIP_VERSION }}
             VCS_REF=${{ github.sha }}
             SHIP_DIRECTORY_VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Never from the cache: a rebuild of a release is how Samba and base image security updates get published.
+          no-cache: true
+          pull: true
