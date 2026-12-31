@@ -34,7 +34,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       samba samba-ad-provision samba-dsdb-modules samba-vfs-modules python3-samba winbind krb5-user \
-      ldb-tools ldap-utils smbclient bind9-dnsutils openssl acl attr tini procps iproute2 util-linux tzdata ca-certificates \
+      ldb-tools ldap-utils smbclient bind9-dnsutils openssl acl attr jq tini procps iproute2 util-linux tzdata ca-certificates \
  && if apt-cache show samba-ad-dc >/dev/null 2>&1; then apt-get install -y --no-install-recommends samba-ad-dc; fi \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --user-group --home-dir /data/broker --no-create-home --shell /usr/sbin/nologin ship-broker \

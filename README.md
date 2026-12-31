@@ -70,6 +70,9 @@ Most of the time you'll use SHIP's admin console instead of these.
 An app account can read the directory like any signed-in person can, and can't change anyone else's account. To let only some
 people in, point the app at a group (HomePort uses `HomePort Users`).
 
+SHIP refuses to sign app accounts in. The container tells its broker which OU and group hold them, by their objectGUIDs, in the
+`AppAccounts` section of `/data/broker/policy.json`; if you delete and recreate either, put the new objectGUID there yourself.
+
 ## Settings
 
 All optional. Set them as environment variables.
