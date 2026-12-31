@@ -97,7 +97,8 @@ pass "the first user is in SHIP Admins"
 rm -f /tmp/alice.ldif
 # tokenGroups is only answered for one entry at a time (a base search); without the Windows Authorization Access Group SHIP asks
 # for nested groups with a search instead, so this is informational.
-if dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" -b 'CN=alice,OU=People,$BASE' -s base tokenGroups" 2>&1 | grep -q '^tokenGroups'; then
+groups_out="$(dsh "ldapsearch -x -H ldaps://$FQDN:636 -D '$SVC' -w \"\$(cat /data/broker/bind-password)\" -b 'CN=alice,OU=People,$BASE' -s base tokenGroups" 2>&1 || true)"
+if grep -q '^tokenGroups' <<<"$groups_out"; then
     echo "info - the service account can read tokenGroups"
 else
     echo "info - the service account can't read tokenGroups (SHIP uses a nested-group search instead)"
