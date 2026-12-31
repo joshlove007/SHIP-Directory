@@ -1,13 +1,15 @@
 name: Image
 
-# Builds the image, runs it for real (scripts/smoke-test.sh) and, from main and release tags, publishes
-# joshlove007/ship-directory to Docker Hub for amd64 and arm64.
+# Builds the image and runs it for real (scripts/smoke-test.sh). Only a v* tag (which only admins can create) publishes
+# joshlove007/ship-directory to Docker Hub for amd64 and arm64, with the broker built from SHIP_RELEASE below. Pull requests and
+# main are built and tested, never published.
 on:
   pull_request:
   push:
     branches: [main]
     tags: ['v*']
-  # Weekly, so the image picks up Samba and base image security updates.
+  # Weekly, to find out early if a Samba or base image update breaks the image. It publishes nothing: to release those updates,
+  # run this workflow by hand on the latest v* tag.
   schedule:
     - cron: '23 5 * * 1'
   workflow_dispatch:
@@ -24,10 +26,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # The SHIP release a published image carries. Change it here, in a pull request, before tagging the next release. Publishing
+  # fails while SHIP has no such tag.
+  SHIP_RELEASE: refs/tags/v1.6.0
   IMAGE: docker.io/joshlove007/ship-directory
   # Which SHIP to build the broker from. Pin a release tag here for releases (the Linux broker is in SHIP 1.6.0 and later).
   SHIP_REF: ${{ inputs.ship_ref || vars.SHIP_REF || 'main' }}
-  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
 
 jobs:
   test:
@@ -49,8 +53,9 @@ jobs:
           context: .
           load: true
           tags: ship-directory:test
+          # On a release tag, test exactly what is about to be published.
           build-args: |
-            SHIP_REF=${{ env.SHIP_REF }}
+            SHIP_REF=${{ startsWith(github.ref, 'refs/tags/v') && env.SHIP_RELEASE || env.SHIP_REF }}
             VCS_REF=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -60,7 +65,8 @@ jobs:
   publish:
     name: Publish image
     needs: test
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # A v* tag in this repository only: never a pull request (a fork's included), never a branch.
+    if: github.repository == 'joshlove007/SHIP-Directory' && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +99,6 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
@@ -106,7 +111,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            SHIP_REF=${{ env.SHIP_REF }}
+            SHIP_REF=${{ env.SHIP_RELEASE }}
             VCS_REF=${{ github.sha }}
             SHIP_DIRECTORY_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha

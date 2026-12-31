@@ -4,7 +4,8 @@ A home directory in one container: a **Samba Active Directory** domain controlle
 up for a home lab. Your apps sign people in against it over secure LDAP, [SHIP](https://github.com/joshlove007/SHIP) manages the
 accounts and passwords, and you start it with one small compose file.
 
-> **Private for now.** This repository is private until it's ready to be public.
+> **Not released yet.** The first image goes to Docker Hub after SHIP 1.6.0. Until then, build it yourself
+> (`docker build -t joshlove007/ship-directory:latest --build-arg SHIP_REF=feature/linux-broker-ci .`).
 
 ## Quick start
 
@@ -136,6 +137,8 @@ it carries.
 `docker build -t ship-directory --build-arg SHIP_REF=v1.6.0 .` builds the broker from that tag of the SHIP repository, then adds Samba.
 [`.github/workflows/image.yml`](.github/workflows/image.yml) builds and tests it, and publishes `joshlove007/ship-directory` to Docker
 Hub for amd64 and arm64.
+
+Only a `v*` tag publishes. A published image carries the SHIP release named by `SHIP_RELEASE` in the workflow.
 
 ## License
 
