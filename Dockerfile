@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
 
 # SHIP Directory: a Samba Active Directory domain controller and the SHIP broker in one image, set up for a home lab.
-# The broker is built from the public SHIP repository at a pinned ref, so nothing here is a binary nobody can read.
+# The broker is built from the public SHIP repository (SHIP_REF, main by default), so nothing here is a binary nobody can read.
 
 # 1. The SHIP broker for Linux. The SDK runs on the build machine and cross-publishes for the target architecture.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS broker
 ARG TARGETARCH
 ARG SHIP_REPO=https://github.com/joshlove007/SHIP.git
-# A branch, a tag (v1.6.0) or a commit of the SHIP repository. Pin it for releases.
+# A branch, a tag or a commit of the SHIP repository. main moves, so pass a release tag to pin what a release carries; no SHIP
+# release has the Linux broker yet. The commit that was built is kept in /usr/share/ship-directory/ship-commit.txt.
 ARG SHIP_REF=main
 # Set by the release build, for example 1.6.0. Without it the project's own version is used.
 ARG SHIP_VERSION=
