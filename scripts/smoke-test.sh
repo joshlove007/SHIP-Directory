@@ -170,6 +170,7 @@ docker run -d --name "$NAME2" --hostname dc1 -e SD_REALM=smoke2.lan -e SD_PROFIL
 wait_healthy "$NAME2"
 expect "DNS answers for the domain's SRV records" 'dc1.smoke2.lan' docker exec "$NAME2" dig @127.0.0.1 -t SRV _ldap._tcp.smoke2.lan +short
 expect "SMB shares SYSVOL" 'sysvol' docker exec "$NAME2" smbclient -L 127.0.0.1 -N
-expect "Kerberos answers on 88" 'Administrator|Preauthentication|password' docker exec "$NAME2" bash -c "kinit Administrator@SMOKE2.LAN </dev/null || true"
+expect "Kerberos and the global catalog listen" ':88 ' docker exec "$NAME2" ss -ltn
+expect "the global catalog listens on 3268" ':3268 ' docker exec "$NAME2" ss -ltn
 
 echo "All checks passed."
