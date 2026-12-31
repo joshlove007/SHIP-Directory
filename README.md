@@ -5,7 +5,7 @@ up for a home lab. Your apps sign people in against it over secure LDAP, [SHIP](
 accounts and passwords, and you start it with one small compose file.
 
 > **Not released yet.** The first image goes to Docker Hub after SHIP 1.6.0. Until then, build it yourself
-> (`docker build -t joshlove007/ship-directory:latest --build-arg SHIP_REF=feature/linux-broker-ci .`).
+> (`docker build -t joshlove007/ship-directory:latest --build-arg SHIP_REF=main .`).
 
 ## Quick start
 
@@ -139,7 +139,7 @@ built from.
 ## Building it yourself
 
 `docker build -t ship-directory .` builds the broker from SHIP's `main`, then adds Samba. `--build-arg SHIP_REF=<branch, tag or
-commit>` picks another. Until the Linux broker is merged into `main`, use `--build-arg SHIP_REF=feature/linux-broker-ci`.
+commit>` picks another.
 [`.github/workflows/image.yml`](.github/workflows/image.yml) builds and tests it, and publishes `joshlove007/ship-directory` to Docker
 Hub for amd64 and arm64.
 
