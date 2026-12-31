@@ -118,9 +118,10 @@ It's built for a home lab, and honest about its limits:
   On one host it still keeps the portal credential-free; it just doesn't protect against the host being taken over.
 - **The data volume is the secret.** It holds the domain database (password hashes), the CA key and the broker's keys, all with
   restrictive permissions, but anyone who can read the volume can read everything. Don't put it on a share others can read.
-- The broker's service account `svc-ship` is a member of **Account Operators**, so it can create accounts and reset passwords
-  for ordinary people and nothing more (not Domain Admins, not the Administrator). SHIP also limits where its console may act
-  (`DirectLdap:AdminOus`, set to `People`).
+- The broker's service account `svc-ship` is delegated exactly this: on the accounts in `OU=People`, reset passwords and
+  change their attributes. It can't touch the Administrator, Domain Admins, groups or anything outside `People` (the smoke test
+  checks that). So **don't move administrators into `People`**. SHIP also limits where its console may act (`DirectLdap:AdminOus`,
+  set to `People`).
 - LDAP passwords are only accepted over TLS unless you turn that off.
 
 ## Updating

@@ -107,10 +107,20 @@ ensure_structure() {
         unset password
         log "Created the service account $BIND_USER for the broker."
     fi
-    # Account Operators may create and change ordinary users and groups, and reset their passwords, and nothing else: it can't
-    # touch Domain Admins, the Administrator or the domain's own settings. SHIP also limits where the console may act (see DirectLdap:AdminOus).
-    samba-tool group addmembers "Account Operators" "$BIND_USER" >/dev/null 2>&1 || true
+    delegate_to_broker
     printf '%s' "$STRUCTURE_VERSION" > "$marker"
+}
+
+# What the broker's service account may do, and only that: on the user accounts in OU=People, reset passwords and change their
+# attributes (the profile, lockout and enabled state). It can't touch the Administrator, Domain Admins, groups or anything outside
+# People. (Not Account Operators: Samba has no AdminSDHolder, so that group could reset the Administrator's password too.)
+delegate_to_broker() {
+    local sid user_class=bf967aba-0de6-11d0-a285-00aa006e0529 reset_password=00299570-246d-11d0-a768-00aa006e0529
+    sid="$(samba-tool user show "$BIND_USER" | awk '$1 == "objectSid:" { print $2; exit }')"
+    [ -n "$sid" ] || die "Couldn't read the SID of $BIND_USER to delegate rights to it."
+    samba-tool dsacl set --objectdn="$PEOPLE_DN" \
+        --sddl="(OA;CIIO;CR;$reset_password;$user_class;$sid)(OA;CIIO;WP;;$user_class;$sid)" >/dev/null
+    log "Delegated to $BIND_USER: reset passwords and change accounts in $PEOPLE_DN, nothing else."
 }
 
 # A person with the home lab's groups. Used for the first user and by `ship-directory add-user`.
