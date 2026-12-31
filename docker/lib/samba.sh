@@ -171,6 +171,52 @@ first_user() {
     touch "$marker"
 }
 
+# One attribute of one object, straight from the database; nothing when the object isn't there.
+object_attribute() {
+    ldbsearch -H /var/lib/samba/private/sam.ldb -s base -b "$1" "$2" 2>/dev/null | awk -v name="$2:" '$1 == name && !found { print $2; found = 1 }' || true
+}
+
+# An LDAP time such as 20260101120000.0Z, as seconds.
+ldap_time_seconds() { date -u -d "${1:0:4}-${1:4:2}-${1:6:2} ${1:8:2}:${1:10:2}:${1:12:2}" +%s; }
+
+# The objectGUIDs of the SHIP Apps OU and the readers group, as JSON, but only when they are the ones this container made. Names
+# alone would take whatever someone made under them later. So the OU must carry the rights delegate_to_broker put on it (an
+# OU made again doesn't), and the group must have been made with it, in the same first setup (a group made again wasn't).
+app_accounts_section() {
+    local group_dn="CN=$APPS_GROUP,$APPS_DN" sid rights ou group ou_made group_made gap
+    sid="$(samba-tool user show "$BIND_USER" 2>/dev/null | awk '$1 == "objectSid:" && !found { print $2; found = 1 }')" || return 1
+    rights="$(samba-tool dsacl get --objectdn="$APPS_DN" 2>/dev/null)" || return 1
+    [ -n "$sid" ] && grep -qiF "(OA;CI;CCDC;bf967aba-0de6-11d0-a285-00aa003049e2;;$sid)" <<<"$rights" || return 1
+    ou="$(object_attribute "$APPS_DN" objectGUID)"
+    group="$(object_attribute "$group_dn" objectGUID)"
+    ou_made="$(object_attribute "$APPS_DN" whenCreated)"
+    group_made="$(object_attribute "$group_dn" whenCreated)"
+    [ -n "$ou" ] && [ -n "$group" ] && [ -n "$ou_made" ] && [ -n "$group_made" ] || return 1
+    gap=$(($(ldap_time_seconds "$group_made") - $(ldap_time_seconds "$ou_made")))
+    [ "${gap#-}" -le 300 ] || return 1
+    printf '{ "Ou": "%s", "Group": "%s" }' "$ou" "$group"
+}
+
+# SHIP refuses to sign in app accounts by the objectGUIDs in policy.json's AppAccounts section, never by name, so the container
+# writes them for the OU and group it made. A section that is already there is left alone.
+record_app_accounts() {
+    local policy="$BROKER_DIR/policy.json" section
+    if jq -e 'keys | map(ascii_downcase) | index("appaccounts")' "$policy" >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! section="$(app_accounts_section)"; then
+        warn "Didn't record which OU and group hold the app accounts: OU=SHIP Apps and '$APPS_GROUP' aren't the ones this container made. SHIP won't refuse app accounts at sign-in until their objectGUIDs are in the AppAccounts section of $policy."
+        return 0
+    fi
+    if jq --argjson accounts "$section" '. + { AppAccounts: $accounts }' "$policy" > "$policy.new"; then
+        mv "$policy.new" "$policy"
+        log "Recorded the SHIP Apps OU and '$APPS_GROUP' in policy.json, so SHIP refuses to sign app accounts in."
+    else
+        rm -f "$policy.new"
+        warn "Couldn't add the AppAccounts section to $policy (is it valid JSON?). SHIP won't refuse app accounts at sign-in until it's there."
+    fi
+}
+
 # The broker's connection settings, rewritten on every start (they follow the names above); its policy is only seeded once.
 write_broker_settings() {
     mkdir -p "$BROKER_DIR"
@@ -200,6 +246,7 @@ JSON
 JSON
         log "Wrote a first policy.json: members of '$ADMIN_GROUP' are SHIP admins, and the console can change accounts and groups in People, Groups and SHIP Apps."
     fi
+    record_app_accounts
     # The broker runs as its own user; the folder and everything in it are only its own.
     chown -R ship-broker:ship-broker "$BROKER_DIR"
     chmod 700 "$BROKER_DIR"

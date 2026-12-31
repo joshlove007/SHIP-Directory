@@ -270,6 +270,18 @@ description: changed by an app
 fi
 pass "an app account can't change anyone else's account"
 
+# SHIP refuses to sign in an account inside the OU, or in the group, whose objectGUIDs the broker's policy records. A sign-in
+# needs a paired SHIP portal, so this checks what the broker decides by: the record, and that the app account is covered by it.
+guid_of() { dx ldbsearch -H /var/lib/samba/private/sam.ldb -s base -b "$1" objectGUID | awk '$1 == "objectGUID:" { print $2 }'; }
+recorded() { dx jq -r ".AppAccounts.$1 // empty" /data/broker/policy.json; }
+forget_recorded() { dsh "jq 'del(.AppAccounts)' /data/broker/policy.json > /tmp/policy && cat /tmp/policy > /data/broker/policy.json"; }
+OU_ID="$(guid_of "OU=SHIP Apps,$BASE")"
+GROUP_ID="$(guid_of "CN=SHIP App Readers,OU=SHIP Apps,$BASE")"
+[ -n "$OU_ID" ] && [ -n "$GROUP_ID" ] || fail "couldn't read the objectGUIDs of the SHIP Apps OU and group"
+[ "$(recorded Ou)" = "$OU_ID" ] && [ "$(recorded Group)" = "$GROUP_ID" ] || fail "policy.json doesn't record the SHIP Apps OU and group: $(dx cat /data/broker/policy.json)"
+pass "the first policy.json records the SHIP Apps OU and group by objectGUID"
+expect "the app account is in the recorded readers group" '^app-jellyfin$' dx samba-tool group listmembers "SHIP App Readers"
+
 # Samba's other services run inside, but only 389 and 636 are published in this profile.
 [ "$(docker port "$NAME" | cut -d' ' -f1 | sort -u | wc -l)" = "2" ] || fail "more or fewer than two ports are published"
 pass "only two ports are published"
@@ -277,6 +289,7 @@ pass "only two ports are published"
 # A restart keeps everything, including the certificate authority.
 fingerprint() { dx openssl x509 -in /data/tls/ca.pem -noout -fingerprint -sha256; }
 before="$(fingerprint)"
+forget_recorded # A volume from before the section was written gets it on the next start.
 docker restart "$NAME" >/dev/null
 wait_healthy "$NAME"
 [ "$(fingerprint)" = "$before" ] || fail "the certificate authority changed across a restart"
@@ -284,9 +297,22 @@ pass "the certificate authority survives a restart"
 dx samba-tool user show alice >/dev/null || fail "alice is gone after a restart"
 dx samba-tool user show bob >/dev/null || fail "bob is gone after a restart"
 pass "the accounts survive a restart"
+[ "$(recorded Ou)" = "$OU_ID" ] && [ "$(recorded Group)" = "$GROUP_ID" ] || fail "a policy.json without AppAccounts didn't get it back on start"
+pass "an existing policy.json gets the AppAccounts section added"
 made="$(docker logs "$NAME" 2>&1 | grep -c 'First start: making the domain' || true)"
 [ "$made" = "1" ] || fail "the domain was made $made times, not once"
 pass "the domain was only made once"
+
+# The same names, made again by someone else, are not the container's, so they aren't recorded.
+dx samba-tool ou delete "OU=SHIP Apps,$BASE" --force-subtree-delete >/dev/null
+dx samba-tool ou create "OU=SHIP Apps,$BASE" >/dev/null
+dx samba-tool group add "SHIP App Readers" --groupou="OU=SHIP Apps" >/dev/null
+forget_recorded
+docker restart "$NAME" >/dev/null
+wait_healthy "$NAME"
+[ -z "$(recorded Ou)" ] && [ -z "$(recorded Group)" ] || fail "an OU and group made again by hand were recorded"
+docker logs "$NAME" 2>&1 | grep "Didn't record which OU and group" >/dev/null || fail "no warning that the OU and group weren't recorded"
+pass "an OU and group recreated by name are not recorded"
 
 # A domain's name can't change under it.
 docker stop "$NAME" >/dev/null
